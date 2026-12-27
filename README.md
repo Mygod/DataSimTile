@@ -10,7 +10,8 @@ One quick settings tile to switch the default mobile data SIM. (**Shizuku requir
 This app is useful for:
 
 * Switching mobile data between active SIMs without opening Settings;
-* Switching between eSIM profiles when only one eSIM can be active at a time (Android 10+);
+* Switching between eSIM profiles when only one eSIM can be active at a time (Android 12+, or Android 10+ if Shizuku
+  runs as root);
 * Keeping the tile label on the current data SIM name;
 * Matching the Settings data-SIM picker behavior by enabling mobile data on the selected SIM after switching.
 
@@ -85,3 +86,15 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController$Stub;->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/euicc/IEuiccController;,blocked`
 * (since API 33) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscriptionWithPort(IIILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`
 * (API 29-32) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscription(IILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`
+
+Hidden whitelisted APIs: (same catch as above, however, things in this list are less likely to be broken)
+
+* (since API 29) `Landroid/Manifest$permission;->WRITE_EMBEDDED_SUBSCRIPTIONS:Ljava/lang/String;,sdk,test-api`
+* (since API 29) `Landroid/telephony/SubscriptionInfo;->getProfileClass()I,sdk,test-api`
+* (since API 29) `Landroid/telephony/SubscriptionManager;->PROFILE_CLASS_PROVISIONING:I,sdk,test-api`
+
+Other:
+
+* (since API 29) The eUICC controller is assumed to be registered with the service manager as `econtroller`.
+* (since API 29) After an eSIM profile switch, the phone process is assumed to make the only active SIM the default data
+  SIM.

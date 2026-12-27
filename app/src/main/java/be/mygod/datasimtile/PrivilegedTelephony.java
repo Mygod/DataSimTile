@@ -2,13 +2,16 @@ package be.mygod.datasimtile;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.SystemClock;
+import android.service.quicksettings.TileService;
 import android.telephony.SubscriptionInfo;
 import android.telephony.TelephonyManager;
 import android.telephony.euicc.EuiccManager;
@@ -38,8 +41,23 @@ final class PrivilegedTelephony {
     private static final String SUBSCRIPTION_INTERFACE = "com.android.internal.telephony.ISub";
     private static final String TELEPHONY_SERVICE = "phone";
     private static final String TELEPHONY_INTERFACE = "com.android.internal.telephony.ITelephony";
+    /**
+     * The public {@code EuiccManager} always calls as this app, so look up its service to call through Shizuku.
+     * <p>
+     * <a href="https://android.googlesource.com/platform/frameworks/opt/telephony/+/android-10.0.0_r1/src/java/com/android/internal/telephony/euicc/EuiccController.java#111">AOSP service name</a>
+     */
     private static final String EUICC_SERVICE = "econtroller";
     private static final String EUICC_INTERFACE = "com.android.internal.telephony.euicc.IEuiccController";
+    /**
+     * {@code Manifest.permission.WRITE_EMBEDDED_SUBSCRIPTIONS}. Shell only holds this since API 31:
+     * <a href="https://android.googlesource.com/platform/frameworks/base/+/android-12.0.0_r1/packages/Shell/AndroidManifest.xml#58">AOSP Shell</a>
+     */
+    private static final String WRITE_EMBEDDED_SUBSCRIPTIONS = "android.permission.WRITE_EMBEDDED_SUBSCRIPTIONS";
+    /**
+     * {@code SubscriptionManager.PROFILE_CLASS_PROVISIONING}:
+     * <a href="https://android.googlesource.com/platform/frameworks/base/+/android-10.0.0_r1/telephony/java/android/telephony/SubscriptionManager.java#766">AOSP</a>
+     */
+    private static final int PROFILE_CLASS_PROVISIONING = 1;
     private static final long PROFILE_SWITCH_TIMEOUT_SECONDS = 60;
     private static final long PROFILE_ACTIVE_TIMEOUT_MILLIS = 30_000;
     private static final long PROFILE_ACTIVE_POLL_MILLIS = 500;
@@ -75,9 +93,15 @@ final class PrivilegedTelephony {
         TelephonySnapshot before = snapshot(service);
         if (!before.canSwitch()) return before;
         if (Build.VERSION.SDK_INT >= 29 && before.targetSlotIndex() < 0) {
-            // This takes the current SIM offline, which would drop the call, including a VoIP one.
-            if (isInCall(context)) return before;
+            // This takes the current SIM offline, which would drop the call, including a VoIP one. Ringing,
+            // screened and redirected calls have modes of their own, so only proceed in the normal one.
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            if (audio != null && audio.getMode() != AudioManager.MODE_NORMAL) return before;
             switchProfile(context, service, before.currentSubId(), before.targetSubId());
+            // The tile service may be gone by now, and Android 14+ freezes a cached process after 10 seconds.
+            // Get the tile bound again to finish waiting below. This is best effort because the system may
+            // silently drop the request: https://issuetracker.google.com/issues/517079981
+            TileService.requestListeningState(context, new ComponentName(context, DataSimTileService.class));
             // The switch may be reported before the new SIM is loaded, and only then does the phone process
             // make the only active SIM the default data SIM. Nothing refreshes an active tile later, so
             // wait until the new SIM is in use and can be switched from. The switch itself has succeeded,
@@ -165,6 +189,12 @@ final class PrivilegedTelephony {
         return result;
     }
 
+    /**
+     * Returns the eSIM profiles which the user can pick. Like Settings, this leaves out the ones which are
+     * only for provisioning or satellites, since switching to them would take the user offline.
+     * <p>
+     * <a href="https://android.googlesource.com/platform/packages/apps/Settings/+/android-17.0.0_r1/src/com/android/settings/network/SubscriptionUtil.java#837">AOSP Settings</a>
+     */
     @RequiresApi(29)
     private static List<SubscriptionInfo> getEmbeddedSubscriptions(Object service) throws Exception {
         Object value;
@@ -178,7 +208,10 @@ final class PrivilegedTelephony {
         ArrayList<SubscriptionInfo> result = new ArrayList<>();
         if (!(value instanceof List<?>)) return result;
         for (Object item : (List<?>) value) {
-            if (item instanceof SubscriptionInfo info && info.isEmbedded() && !info.isOpportunistic()) {
+            if (item instanceof SubscriptionInfo info && info.isEmbedded() && !info.isOpportunistic() &&
+                    (Integer) invoke(info, "android.telephony.SubscriptionInfo", "getProfileClass",
+                            new Class<?>[0]) != PROFILE_CLASS_PROVISIONING &&
+                    !(Build.VERSION.SDK_INT >= 35 && info.isOnlyNonTerrestrialNetwork())) {
                 result.add(info);
             }
         }
@@ -187,7 +220,7 @@ final class PrivilegedTelephony {
 
     /**
      * Returns the profiles on the eUICC of the current SIM, including the current one, or an empty
-     * list if the current SIM is not an eSIM or its port is not known yet.
+     * list if the current SIM is not an eSIM, its port is not known yet, or Shizuku may not switch it.
      * <p>
      * Since API 33, {@link #switchProfile} needs the port of the current profile, but Android 13 only
      * fills it in some time after activating the profile.
@@ -203,6 +236,8 @@ final class PrivilegedTelephony {
         // Negative card IDs are placeholders which do not identify an eUICC.
         if (current == null || current.getCardId() < 0) return result;
         if (Build.VERSION.SDK_INT >= 33 && current.getPortIndex() < 0) return result;
+        if (Shizuku.checkRemotePermission(WRITE_EMBEDDED_SUBSCRIPTIONS) !=
+                PackageManager.PERMISSION_GRANTED) return result;
         for (SubscriptionInfo info : embedded) {
             if (info.getCardId() != current.getCardId()) continue;
             // The carrier name of a disabled profile is a "No service" placeholder.
@@ -217,14 +252,6 @@ final class PrivilegedTelephony {
             if (info.getSubscriptionId() == subId) return info;
         }
         return null;
-    }
-
-    private static boolean isInCall(Context context) {
-        AudioManager audio = context.getSystemService(AudioManager.class);
-        if (audio == null) return false;
-        int mode = audio.getMode();
-        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE ||
-                mode == AudioManager.MODE_IN_COMMUNICATION;
     }
 
     /**
