@@ -233,7 +233,7 @@ public final class DataSimTileService extends TileService {
         });
     }
 
-    private static boolean isExpectedShizukuAuthorizationFailure(RuntimeException e) {
+    static boolean isExpectedShizukuAuthorizationFailure(RuntimeException e) {
         return e instanceof IllegalStateException || e.getCause() instanceof RemoteException;
     }
 

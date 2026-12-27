@@ -8,9 +8,11 @@ import android.content.IntentFilter;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.telephony.SubscriptionInfo;
 import android.telephony.TelephonyManager;
 import android.telephony.euicc.EuiccManager;
+import android.util.Log;
 
 import androidx.annotation.RequiresApi;
 
@@ -30,6 +32,7 @@ import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
 
 final class PrivilegedTelephony {
+    private static final String TAG = "DataSimTile";
     private static final String SHELL_PACKAGE = "com.android.shell";
     private static final String SUBSCRIPTION_SERVICE = "isub";
     private static final String SUBSCRIPTION_INTERFACE = "com.android.internal.telephony.ISub";
@@ -38,6 +41,8 @@ final class PrivilegedTelephony {
     private static final String EUICC_SERVICE = "econtroller";
     private static final String EUICC_INTERFACE = "com.android.internal.telephony.euicc.IEuiccController";
     private static final long PROFILE_SWITCH_TIMEOUT_SECONDS = 60;
+    private static final long PROFILE_ACTIVE_TIMEOUT_MILLIS = 30_000;
+    private static final long PROFILE_ACTIVE_POLL_MILLIS = 500;
     private static final int ROOT_UID = 0;
     private static final int SHELL_UID = 2000;
     private static boolean hiddenApisExempted;
@@ -69,11 +74,29 @@ final class PrivilegedTelephony {
         Object service = getSubscriptionService();
         TelephonySnapshot before = snapshot(service);
         if (!before.canSwitch()) return before;
-        if (before.targetSlotIndex() < 0) {
+        if (Build.VERSION.SDK_INT >= 29 && before.targetSlotIndex() < 0) {
             // This takes the current SIM offline, which would drop the call, including a VoIP one.
             if (isInCall(context)) return before;
-            switchProfile(context, service, before.targetSubId());
-            return snapshot(service);
+            switchProfile(context, service, before.currentSubId(), before.targetSubId());
+            // The switch may be reported before the new SIM is loaded, and only then does the phone process
+            // make the only active SIM the default data SIM. Nothing refreshes an active tile later, so
+            // wait until the new SIM is in use and can be switched from. The switch itself has succeeded,
+            // so neither running out of time nor losing Shizuku from here on is a failure to switch.
+            // https://android.googlesource.com/platform/frameworks/opt/telephony/+/android-10.0.0_r1/src/java/com/android/internal/telephony/MultiSimSettingController.java#380
+            long deadline = SystemClock.elapsedRealtime() + PROFILE_ACTIVE_TIMEOUT_MILLIS;
+            try {
+                while (true) {
+                    TelephonySnapshot after = snapshot(service);
+                    if (after.currentSubId() == before.targetSubId() && after.canSwitch() ||
+                            SystemClock.elapsedRealtime() >= deadline) return after;
+                    Thread.sleep(PROFILE_ACTIVE_POLL_MILLIS);
+                }
+            } catch (RuntimeException e) {
+                if (!DataSimTileService.isExpectedShizukuAuthorizationFailure(e)) throw e;
+                Log.w(TAG, "Lost Shizuku after switching eSIM profiles", e);
+                return new TelephonySnapshot(before.targetSubId(), before.targetSlotIndex(),
+                        before.targetName(), -1, -1, null, before.simCount());
+            }
         }
         invoke(service, SUBSCRIPTION_INTERFACE, "setDefaultDataSubId",
                 new Class<?>[] { int.class }, before.targetSubId());
@@ -164,7 +187,12 @@ final class PrivilegedTelephony {
 
     /**
      * Returns the profiles on the eUICC of the current SIM, including the current one, or an empty
-     * list if the current SIM is not an eSIM.
+     * list if the current SIM is not an eSIM or its port is not known yet.
+     * <p>
+     * Since API 33, {@link #switchProfile} needs the port of the current profile, but Android 13 only
+     * fills it in some time after activating the profile.
+     * <p>
+     * <a href="https://android.googlesource.com/platform/frameworks/opt/telephony/+/android-13.0.0_r1/src/java/com/android/internal/telephony/SubscriptionInfoUpdater.java#1050">AOSP port update</a>
      */
     @RequiresApi(29)
     private static List<SimRecord> getSwitchableProfiles(Object service, int currentSubId)
@@ -174,6 +202,7 @@ final class PrivilegedTelephony {
         ArrayList<SimRecord> result = new ArrayList<>();
         // Negative card IDs are placeholders which do not identify an eUICC.
         if (current == null || current.getCardId() < 0) return result;
+        if (Build.VERSION.SDK_INT >= 33 && current.getPortIndex() < 0) return result;
         for (SubscriptionInfo info : embedded) {
             if (info.getCardId() != current.getCardId()) continue;
             // The carrier name of a disabled profile is a "No service" placeholder.
@@ -201,12 +230,24 @@ final class PrivilegedTelephony {
     /**
      * Enables another profile on the same eUICC, which disables the current one, and waits for the
      * result. The callback must not be null because the phone process sends it unconditionally.
+     * <p>
+     * Since API 33, an eUICC may have multiple enabled profiles on different ports, and without a port
+     * the phone process may pick a free one, which leaves the current profile enabled. Pass the port of
+     * the current profile to replace it.
+     * <p>
+     * <a href="https://android.googlesource.com/platform/frameworks/opt/telephony/+/android-13.0.0_r1/src/java/com/android/internal/telephony/euicc/EuiccController.java#1178">AOSP port selection</a>
      */
     @RequiresApi(29)
-    private static void switchProfile(Context context, Object subscriptionService, int subId)
-            throws Exception {
-        SubscriptionInfo target = findSubscription(getEmbeddedSubscriptions(subscriptionService), subId);
-        if (target == null) throw new IllegalStateException("eSIM profile is gone: " + subId);
+    private static void switchProfile(Context context, Object subscriptionService, int currentSubId,
+            int targetSubId) throws Exception {
+        List<SubscriptionInfo> embedded = getEmbeddedSubscriptions(subscriptionService);
+        SubscriptionInfo current = findSubscription(embedded, currentSubId);
+        // A profile disabled in the meantime may still have the port which another one is using now.
+        if (current == null || current.getSimSlotIndex() < 0) {
+            throw new IllegalStateException("eSIM profile is no longer active: " + currentSubId);
+        }
+        SubscriptionInfo target = findSubscription(embedded, targetSubId);
+        if (target == null) throw new IllegalStateException("eSIM profile is gone: " + targetSubId);
         ArrayBlockingQueue<Integer> result = new ArrayBlockingQueue<>(1);
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
@@ -228,11 +269,17 @@ final class PrivilegedTelephony {
         try {
             PendingIntent callback = PendingIntent.getBroadcast(app, 0,
                     new Intent(action).setPackage(app.getPackageName()),
-                    PendingIntent.FLAG_ONE_SHOT |
-                            (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
-            invoke(getService(EUICC_SERVICE, EUICC_INTERFACE), EUICC_INTERFACE, "switchToSubscription",
-                    new Class<?>[] { int.class, int.class, String.class, PendingIntent.class },
-                    target.getCardId(), subId, callingPackage, callback);
+                    PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+            Object service = getService(EUICC_SERVICE, EUICC_INTERFACE);
+            if (Build.VERSION.SDK_INT >= 33) {
+                invoke(service, EUICC_INTERFACE, "switchToSubscriptionWithPort",
+                        new Class<?>[] { int.class, int.class, int.class, String.class, PendingIntent.class },
+                        target.getCardId(), targetSubId, current.getPortIndex(), callingPackage, callback);
+            } else {
+                invoke(service, EUICC_INTERFACE, "switchToSubscription",
+                        new Class<?>[] { int.class, int.class, String.class, PendingIntent.class },
+                        target.getCardId(), targetSubId, callingPackage, callback);
+            }
             Integer code = result.poll(PROFILE_SWITCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (code == null) throw new TimeoutException("eSIM profile switch timed out");
             if (code != EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_OK) {

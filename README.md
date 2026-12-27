@@ -83,4 +83,5 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (API 28-30) `Lcom/android/internal/telephony/ITelephony;->setUserDataEnabled(IZ)V`
 * (API 24-27) `Lcom/android/internal/telephony/ITelephony;->setDataEnabled(IZ)V`
 * (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController$Stub;->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/euicc/IEuiccController;,blocked`
-* (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscription(IILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`
+* (since API 33) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscriptionWithPort(IIILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`
+* (API 29-32) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscription(IILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`
