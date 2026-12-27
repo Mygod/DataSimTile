@@ -10,6 +10,7 @@ One quick settings tile to switch the default mobile data SIM. (**Shizuku requir
 This app is useful for:
 
 * Switching mobile data between active SIMs without opening Settings;
+* Switching between eSIM profiles when only one eSIM can be active at a time (Android 10+);
 * Keeping the tile label on the current data SIM name;
 * Matching the Settings data-SIM picker behavior by enabling mobile data on the selected SIM after switching.
 
@@ -27,6 +28,10 @@ granted, tapping the tile opens the same settings screen.
 The app cycles through active subscriptions sorted by SIM slot. After switching the default data subscription, it enables
 user mobile data on the selected subscription, following AOSP Settings' `SimDialogActivity` data picker behavior. It does
 not intentionally disable mobile data on the previous SIM.
+
+If the only active SIM is an eSIM, the tile cycles through the profiles on the same eSIM chip instead. This disables the
+current profile and enables the next one, so the phone is offline for several seconds and calls and texts to the previous
+number stop arriving. The mobile data setting is left alone, and nothing happens during a call.
 
 ## Q & A
 
@@ -67,6 +72,8 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (since API 35) `Lcom/android/internal/telephony/ISub;->getActiveSubscriptionInfoList(Ljava/lang/String;Ljava/lang/String;Z)Ljava/util/List;,blocked`
 * (API 30-34) `Lcom/android/internal/telephony/ISub;->getActiveSubscriptionInfoList(Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;`
 * (API 24-29) `Lcom/android/internal/telephony/ISub;->getActiveSubscriptionInfoList(Ljava/lang/String;)Ljava/util/List;`
+* (since API 30) `Lcom/android/internal/telephony/ISub;->getAvailableSubscriptionInfoList(Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;,blocked`
+* (API 29) `Lcom/android/internal/telephony/ISub;->getAvailableSubscriptionInfoList(Ljava/lang/String;)Ljava/util/List;`
 * `Lcom/android/internal/telephony/ISub;->getDefaultDataSubId()I,blocked`
 * `Lcom/android/internal/telephony/ISub;->setDefaultDataSubId(I)V,blocked`
 * `Lcom/android/internal/telephony/ITelephony$Stub;->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/ITelephony;`
@@ -74,3 +81,5 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (API 31-32) `Lcom/android/internal/telephony/ITelephony;->setDataEnabledForReason(IIZ)V`
 * (API 28-30) `Lcom/android/internal/telephony/ITelephony;->setUserDataEnabled(IZ)V`
 * (API 24-27) `Lcom/android/internal/telephony/ITelephony;->setDataEnabled(IZ)V`
+* (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController$Stub;->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/euicc/IEuiccController;,blocked`
+* (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController;->switchToSubscription(IILjava/lang/String;Landroid/app/PendingIntent;)V,blocked`

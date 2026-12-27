@@ -1,10 +1,18 @@
 package be.mygod.datasimtile;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.telephony.SubscriptionInfo;
 import android.telephony.TelephonyManager;
+import android.telephony.euicc.EuiccManager;
+
+import androidx.annotation.RequiresApi;
 
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
@@ -12,6 +20,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuBinderWrapper;
@@ -23,6 +34,10 @@ final class PrivilegedTelephony {
     private static final String SUBSCRIPTION_INTERFACE = "com.android.internal.telephony.ISub";
     private static final String TELEPHONY_SERVICE = "phone";
     private static final String TELEPHONY_INTERFACE = "com.android.internal.telephony.ITelephony";
+    private static final String EUICC_SERVICE = "econtroller";
+    private static final String EUICC_INTERFACE = "com.android.internal.telephony.euicc.IEuiccController";
+    private static final String ACTION_PROFILE_SWITCHED = "be.mygod.datasimtile.PROFILE_SWITCHED";
+    private static final long PROFILE_SWITCH_TIMEOUT_SECONDS = 60;
     private static final int ROOT_UID = 0;
     private static final int SHELL_UID = 2000;
     private static boolean hiddenApisExempted;
@@ -54,6 +69,12 @@ final class PrivilegedTelephony {
         Object service = getSubscriptionService();
         TelephonySnapshot before = snapshot(service);
         if (!before.canSwitch()) return before;
+        if (before.targetSlotIndex() < 0) {
+            // This takes the current SIM offline, which would drop the call.
+            if (isInCall(context)) return before;
+            switchProfile(context, service, before.targetSubId());
+            return snapshot(service);
+        }
         invoke(service, SUBSCRIPTION_INTERFACE, "setDefaultDataSubId",
                 new Class<?>[] { int.class }, before.targetSubId());
         setDataEnabled(before.targetSubId());
@@ -66,6 +87,9 @@ final class PrivilegedTelephony {
         List<SimRecord> sims = SimSelector.sortedActive(getActiveSubscriptions(service));
         SimRecord current = SimSelector.findCurrent(sims, currentSubId);
         SimRecord target = SimSelector.nextAfter(sims, currentSubId);
+        if (target == null && current != null && Build.VERSION.SDK_INT >= 29) {
+            target = SimSelector.nextAfter(getSwitchableProfiles(service, currentSubId), currentSubId);
+        }
         return new TelephonySnapshot(currentSubId, current == null ? -1 : current.slotIndex(),
                 current == null ? null : current.name(), target == null ? -1 : target.subId(),
                 target == null ? -1 : target.slotIndex(), target == null ? null : target.name(),
@@ -116,6 +140,102 @@ final class PrivilegedTelephony {
                     SimRecord.chooseName(info.getDisplayName(), info.getCarrierName())));
         }
         return result;
+    }
+
+    @RequiresApi(29)
+    private static List<SubscriptionInfo> getEmbeddedSubscriptions(Object service) throws Exception {
+        Object value;
+        try {
+            value = invoke(service, SUBSCRIPTION_INTERFACE, "getAvailableSubscriptionInfoList",
+                    new Class<?>[] { String.class, String.class }, callingPackage, null);
+        } catch (NoSuchMethodException ignored) {
+            value = invoke(service, SUBSCRIPTION_INTERFACE, "getAvailableSubscriptionInfoList",
+                    new Class<?>[] { String.class }, callingPackage);
+        }
+        ArrayList<SubscriptionInfo> result = new ArrayList<>();
+        if (!(value instanceof List<?>)) return result;
+        for (Object item : (List<?>) value) {
+            if (item instanceof SubscriptionInfo info && info.isEmbedded() && !info.isOpportunistic()) {
+                result.add(info);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the profiles on the eUICC of the current SIM, including the current one, or an empty
+     * list if the current SIM is not an eSIM.
+     */
+    @RequiresApi(29)
+    private static List<SimRecord> getSwitchableProfiles(Object service, int currentSubId)
+            throws Exception {
+        List<SubscriptionInfo> embedded = getEmbeddedSubscriptions(service);
+        SubscriptionInfo current = findSubscription(embedded, currentSubId);
+        ArrayList<SimRecord> result = new ArrayList<>();
+        if (current == null) return result;
+        for (SubscriptionInfo info : embedded) {
+            if (info.getCardId() != current.getCardId()) continue;
+            // The carrier name of a disabled profile is a "No service" placeholder.
+            result.add(new SimRecord(info.getSubscriptionId(), -1,
+                    SimRecord.chooseName(info.getDisplayName(), null)));
+        }
+        return SimSelector.sorted(result);
+    }
+
+    private static SubscriptionInfo findSubscription(List<SubscriptionInfo> subscriptions, int subId) {
+        for (SubscriptionInfo info : subscriptions) {
+            if (info.getSubscriptionId() == subId) return info;
+        }
+        return null;
+    }
+
+    private static boolean isInCall(Context context) {
+        AudioManager audio = context.getSystemService(AudioManager.class);
+        if (audio == null) return false;
+        int mode = audio.getMode();
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE;
+    }
+
+    /**
+     * Enables another profile on the same eUICC, which disables the current one, and waits for the
+     * result. The callback must not be null because the phone process sends it unconditionally.
+     */
+    @RequiresApi(29)
+    private static void switchProfile(Context context, Object subscriptionService, int subId)
+            throws Exception {
+        SubscriptionInfo target = findSubscription(getEmbeddedSubscriptions(subscriptionService), subId);
+        if (target == null) throw new IllegalStateException("eSIM profile is gone: " + subId);
+        ArrayBlockingQueue<Integer> result = new ArrayBlockingQueue<>(1);
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                result.offer(getResultCode());
+            }
+        };
+        // The receiver has to outlive the tile service, which may be unbound during the switch.
+        Context app = context.getApplicationContext();
+        IntentFilter filter = new IntentFilter(ACTION_PROFILE_SWITCHED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            app.registerReceiver(receiver, filter);
+        }
+        try {
+            PendingIntent callback = PendingIntent.getBroadcast(app, 0,
+                    new Intent(ACTION_PROFILE_SWITCHED).setPackage(app.getPackageName()),
+                    PendingIntent.FLAG_UPDATE_CURRENT |
+                            (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+            invoke(getService(EUICC_SERVICE, EUICC_INTERFACE), EUICC_INTERFACE, "switchToSubscription",
+                    new Class<?>[] { int.class, int.class, String.class, PendingIntent.class },
+                    target.getCardId(), subId, callingPackage, callback);
+            Integer code = result.poll(PROFILE_SWITCH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (code == null) throw new TimeoutException("eSIM profile switch timed out");
+            if (code != EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_OK) {
+                throw new IllegalStateException("eSIM profile switch failed with result " + code);
+            }
+        } finally {
+            app.unregisterReceiver(receiver);
+        }
     }
 
     private static void setDataEnabled(int subId) throws Exception {

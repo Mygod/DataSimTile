@@ -37,6 +37,12 @@ public final class DataSimTileService extends TileService {
         return thread;
     });
     private static int nextPermissionRequestCode;
+    /**
+     * Switching eSIM profiles takes seconds while the system may destroy this service right after the
+     * click, so {@link #clickState} alone cannot stop a second click from queuing a switch back. Only
+     * accessed on the main thread.
+     */
+    private static boolean switching;
 
     private ClickState clickState = ClickState.IDLE;
     /**
@@ -118,7 +124,7 @@ public final class DataSimTileService extends TileService {
             continueClick();
             return;
         }
-        if (clickState != ClickState.IDLE) return;
+        if (clickState != ClickState.IDLE || switching) return;
         clickState = ClickState.WAITING_FOR_BINDER;
         updateTileStatus(getString(R.string.tile_status_switching), Tile.STATE_INACTIVE);
         continueClick();
@@ -207,17 +213,20 @@ public final class DataSimTileService extends TileService {
             return;
         }
         clickState = ClickState.SWITCHING;
+        switching = true;
         WORKER.execute(() -> {
             try {
                 TelephonySnapshot snapshot = PrivilegedTelephony.toggle(this);
                 MAIN.post(() -> {
                     clickState = ClickState.IDLE;
+                    switching = false;
                     updateTile(snapshot);
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Failed to switch the default data SIM", e);
                 MAIN.post(() -> {
                     clickState = ClickState.IDLE;
+                    switching = false;
                     openSimSettingsIfUnlocked(R.string.tile_status_switch_failed);
                 });
             }

@@ -16,6 +16,11 @@ final class SimSelector {
         for (SimRecord sim : sims) {
             if (sim.slotIndex() >= 0) result.add(sim);
         }
+        return sorted(result);
+    }
+
+    static List<SimRecord> sorted(List<SimRecord> sims) {
+        ArrayList<SimRecord> result = new ArrayList<>(sims);
         result.sort(SIM_ORDER);
         return result;
     }
