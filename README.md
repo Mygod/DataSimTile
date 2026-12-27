@@ -31,7 +31,8 @@ not intentionally disable mobile data on the previous SIM.
 
 If the only active SIM is an eSIM, the tile cycles through the profiles on the same eSIM chip instead. This disables the
 current profile and enables the next one, so the phone is offline for several seconds and calls and texts to the previous
-number stop arriving. The mobile data setting is left alone, and nothing happens during a call.
+number stop arriving. The mobile data setting is left alone, and nothing happens during a call, including
+VoIP calls.
 
 ## Q & A
 

@@ -20,6 +20,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -36,7 +37,6 @@ final class PrivilegedTelephony {
     private static final String TELEPHONY_INTERFACE = "com.android.internal.telephony.ITelephony";
     private static final String EUICC_SERVICE = "econtroller";
     private static final String EUICC_INTERFACE = "com.android.internal.telephony.euicc.IEuiccController";
-    private static final String ACTION_PROFILE_SWITCHED = "be.mygod.datasimtile.PROFILE_SWITCHED";
     private static final long PROFILE_SWITCH_TIMEOUT_SECONDS = 60;
     private static final int ROOT_UID = 0;
     private static final int SHELL_UID = 2000;
@@ -70,7 +70,7 @@ final class PrivilegedTelephony {
         TelephonySnapshot before = snapshot(service);
         if (!before.canSwitch()) return before;
         if (before.targetSlotIndex() < 0) {
-            // This takes the current SIM offline, which would drop the call.
+            // This takes the current SIM offline, which would drop the call, including a VoIP one.
             if (isInCall(context)) return before;
             switchProfile(context, service, before.targetSubId());
             return snapshot(service);
@@ -172,7 +172,8 @@ final class PrivilegedTelephony {
         List<SubscriptionInfo> embedded = getEmbeddedSubscriptions(service);
         SubscriptionInfo current = findSubscription(embedded, currentSubId);
         ArrayList<SimRecord> result = new ArrayList<>();
-        if (current == null) return result;
+        // Negative card IDs are placeholders which do not identify an eUICC.
+        if (current == null || current.getCardId() < 0) return result;
         for (SubscriptionInfo info : embedded) {
             if (info.getCardId() != current.getCardId()) continue;
             // The carrier name of a disabled profile is a "No service" placeholder.
@@ -193,7 +194,8 @@ final class PrivilegedTelephony {
         AudioManager audio = context.getSystemService(AudioManager.class);
         if (audio == null) return false;
         int mode = audio.getMode();
-        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE;
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE ||
+                mode == AudioManager.MODE_IN_COMMUNICATION;
     }
 
     /**
@@ -214,7 +216,10 @@ final class PrivilegedTelephony {
         };
         // The receiver has to outlive the tile service, which may be unbound during the switch.
         Context app = context.getApplicationContext();
-        IntentFilter filter = new IntentFilter(ACTION_PROFILE_SWITCHED);
+        // A random action keeps other apps from faking the result before API 33, and keeps the late
+        // result of a timed out switch from being taken for this one.
+        String action = "be.mygod.datasimtile.PROFILE_SWITCHED." + UUID.randomUUID();
+        IntentFilter filter = new IntentFilter(action);
         if (Build.VERSION.SDK_INT >= 33) {
             app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -222,8 +227,8 @@ final class PrivilegedTelephony {
         }
         try {
             PendingIntent callback = PendingIntent.getBroadcast(app, 0,
-                    new Intent(ACTION_PROFILE_SWITCHED).setPackage(app.getPackageName()),
-                    PendingIntent.FLAG_UPDATE_CURRENT |
+                    new Intent(action).setPackage(app.getPackageName()),
+                    PendingIntent.FLAG_ONE_SHOT |
                             (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
             invoke(getService(EUICC_SERVICE, EUICC_INTERFACE), EUICC_INTERFACE, "switchToSubscription",
                     new Class<?>[] { int.class, int.class, String.class, PendingIntent.class },
