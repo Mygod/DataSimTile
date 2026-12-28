@@ -126,18 +126,21 @@ final class PrivilegedTelephony {
             // https://android.googlesource.com/platform/frameworks/opt/telephony/+/android-10.0.0_r1/src/java/com/android/internal/telephony/MultiSimSettingController.java#380
             long deadline = SystemClock.elapsedRealtime() + PROFILE_ACTIVE_TIMEOUT_MILLIS;
             try {
-                while (true) {
-                    TelephonySnapshot after = snapshot(service);
-                    if (after.currentSubId() == before.targetSubId() && after.canSwitch() ||
-                            SystemClock.elapsedRealtime() >= deadline) return after;
+                TelephonySnapshot after;
+                do {
                     Thread.sleep(PROFILE_ACTIVE_POLL_MILLIS);
-                }
+                    after = snapshot(service);
+                    if (after.currentSubId() == before.targetSubId() && after.canSwitch()) return after;
+                } while (SystemClock.elapsedRealtime() < deadline);
+                if (after.currentSlotIndex() >= 0) return after;
+                Log.w(TAG, "Timed out waiting for the new eSIM profile to be in use");
             } catch (RuntimeException e) {
                 if (!DataSimTileService.isExpectedShizukuAuthorizationFailure(e)) throw e;
                 Log.w(TAG, "Lost Shizuku after switching eSIM profiles", e);
-                return new TelephonySnapshot(before.targetSubId(), before.targetSlotIndex(),
-                        before.targetName(), -1, -1, null, before.simCount());
             }
+            // The tile keeps showing this until the next click, so name the new SIM instead of an unknown one.
+            return new TelephonySnapshot(before.targetSubId(), before.targetSlotIndex(),
+                    before.targetName(), -1, -1, null, before.simCount());
         }
         invoke(service, SUBSCRIPTION_INTERFACE, "setDefaultDataSubId",
                 new Class<?>[] { int.class }, before.targetSubId());
