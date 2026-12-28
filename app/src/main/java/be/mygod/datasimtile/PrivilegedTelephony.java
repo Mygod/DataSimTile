@@ -114,6 +114,14 @@ final class PrivilegedTelephony {
             } catch (UnsupportedOperationException ignored) {
                 // Thrown by devices without FEATURE_TELEPHONY_CALLING, which have no phone calls to drop.
             }
+            // Emergency services may also reply to a text, which neither of the above tells about:
+            // https://android.googlesource.com/platform/packages/services/Telephony/+/android-10.0.0_r1/src/com/android/phone/PhoneInterfaceManager.java#2818
+            try {
+                if ((Boolean) invoke(telephony, TELEPHONY_INTERFACE, "isInEmergencySmsMode",
+                        new Class<?>[0])) return before;
+            } catch (UnsupportedOperationException ignored) {
+                // Thrown by devices without FEATURE_TELEPHONY_MESSAGING, which have no texts to miss.
+            }
             switchProfile(context, service, before.currentSubId(), before.targetSubId());
             // The tile service may be gone by now, and Android 14+ freezes a cached process after 10 seconds.
             // Get the tile bound again to finish waiting below. This is best effort because the system may

@@ -245,7 +245,8 @@ public final class DataSimTileService extends TileService {
     }
 
     private void refreshFromShizukuIfAllowed() {
-        if (clickState != ClickState.IDLE) return;
+        // The switch updates the tile when it is done, even if this service was recreated in the meantime.
+        if (clickState != ClickState.IDLE || switching) return;
         if (!isShizukuReady()) return;
         try {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return;

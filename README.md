@@ -33,8 +33,8 @@ not intentionally disable mobile data on the previous SIM.
 If the only active SIM is an eSIM, the tile cycles through the profiles on the same eSIM chip instead. This disables the
 current profile and enables the next one, so the phone is offline for several seconds and calls and texts to the previous
 number stop arriving. The mobile data setting is left alone. Nothing happens during a phone call, or after an emergency
-call while the phone waits for emergency services to call back. VoIP calls are only noticed while their app is using
-audio, so a silent or held one may be dropped.
+call or text while the phone waits for emergency services to get back. VoIP calls are only noticed while their app is
+using audio, so a silent or held one may be dropped.
 
 ## Q & A
 
@@ -85,6 +85,7 @@ Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded
 * (API 28-30) `Lcom/android/internal/telephony/ITelephony;->setUserDataEnabled(IZ)V`
 * (API 24-27) `Lcom/android/internal/telephony/ITelephony;->setDataEnabled(IZ)V`
 * (since API 29) `Lcom/android/internal/telephony/ITelephony;->getEmergencyCallbackMode(I)Z,max-target-o`
+* (since API 29) `Lcom/android/internal/telephony/ITelephony;->isInEmergencySmsMode()Z,blocked`
 * (since API 31) `Lcom/android/internal/telephony/ITelephony;->getCallStateForSubscription(ILjava/lang/String;Ljava/lang/String;)I,blocked`
 * (API 29-30) `Lcom/android/internal/telephony/ITelephony;->getCallStateForSlot(I)I`
 * (since API 29) `Lcom/android/internal/telephony/euicc/IEuiccController$Stub;->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/euicc/IEuiccController;,blocked`
