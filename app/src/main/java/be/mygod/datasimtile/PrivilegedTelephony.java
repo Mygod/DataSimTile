@@ -97,6 +97,23 @@ final class PrivilegedTelephony {
             // screened and redirected calls have modes of their own, so only proceed in the normal one.
             AudioManager audio = context.getSystemService(AudioManager.class);
             if (audio != null && audio.getMode() != AudioManager.MODE_NORMAL) return before;
+            // The audio mode does not tell about emergency callback mode, during which emergency services may
+            // call back, and may miss a call on hold. Settings also refuses to turn off a SIM for these:
+            // https://android.googlesource.com/platform/packages/apps/Settings/+/android-15.0.0_r1/src/com/android/settings/network/telephony/SubscriptionActivationRepository.kt#38
+            Object telephony = getService(TELEPHONY_SERVICE, TELEPHONY_INTERFACE);
+            try {
+                if ((Boolean) invoke(telephony, TELEPHONY_INTERFACE, "getEmergencyCallbackMode",
+                        new Class<?>[] { int.class }, before.currentSubId())) return before;
+                Object callState = Build.VERSION.SDK_INT >= 31 ?
+                        invoke(telephony, TELEPHONY_INTERFACE, "getCallStateForSubscription",
+                                new Class<?>[] { int.class, String.class, String.class },
+                                before.currentSubId(), callingPackage, null) :
+                        invoke(telephony, TELEPHONY_INTERFACE, "getCallStateForSlot",
+                                new Class<?>[] { int.class }, before.currentSlotIndex());
+                if ((Integer) callState != TelephonyManager.CALL_STATE_IDLE) return before;
+            } catch (UnsupportedOperationException ignored) {
+                // Thrown by devices without FEATURE_TELEPHONY_CALLING, which have no phone calls to drop.
+            }
             switchProfile(context, service, before.currentSubId(), before.targetSubId());
             // The tile service may be gone by now, and Android 14+ freezes a cached process after 10 seconds.
             // Get the tile bound again to finish waiting below. This is best effort because the system may
@@ -244,7 +261,8 @@ final class PrivilegedTelephony {
             result.add(new SimRecord(info.getSubscriptionId(), -1,
                     SimRecord.chooseName(info.getDisplayName(), null)));
         }
-        return SimSelector.sorted(result);
+        result.sort(SimSelector.SIM_ORDER);
+        return result;
     }
 
     private static SubscriptionInfo findSubscription(List<SubscriptionInfo> subscriptions, int subId) {
@@ -294,8 +312,11 @@ final class PrivilegedTelephony {
             app.registerReceiver(receiver, filter);
         }
         try {
+            // Android 14+ may otherwise hold back the result for 2 minutes if this process is cached by then:
+            // https://android.googlesource.com/platform/frameworks/base/+/android-14.0.0_r1/services/core/java/com/android/server/am/BroadcastConstants.java#238
             PendingIntent callback = PendingIntent.getBroadcast(app, 0,
-                    new Intent(action).setPackage(app.getPackageName()),
+                    new Intent(action).setPackage(app.getPackageName())
+                            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
                     PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
             Object service = getService(EUICC_SERVICE, EUICC_INTERFACE);
             if (Build.VERSION.SDK_INT >= 33) {
