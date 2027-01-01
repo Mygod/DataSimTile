@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 
 final class SimSelector {
-    private static final Comparator<SimRecord> SIM_ORDER = Comparator.comparingInt((SimRecord left) -> left.slotIndex())
+    static final Comparator<SimRecord> SIM_ORDER = Comparator.comparingInt((SimRecord left) -> left.slotIndex())
             .thenComparingInt(left -> left.subId());
 
     private SimSelector() {

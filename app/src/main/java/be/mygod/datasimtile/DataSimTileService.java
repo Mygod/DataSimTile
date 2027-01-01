@@ -37,6 +37,17 @@ public final class DataSimTileService extends TileService {
         return thread;
     });
     private static int nextPermissionRequestCode;
+    /**
+     * The service to show the result of the switch in progress, or null if there is none.
+     * <p>
+     * Switching eSIM profiles takes seconds while the system may destroy this service right after the
+     * click, so {@link #clickState} alone cannot stop a second click from queuing a switch back. A newer
+     * service takes over because its tile may have replaced the clicked one, whose updates are then
+     * ignored. Only accessed on the main thread.
+     * <p>
+     * <a href="https://android.googlesource.com/platform/frameworks/base/+/android-17.0.0_r1/packages/SystemUI/src/com/android/systemui/qs/external/TileServices.java#155">AOSP tile removal</a>
+     */
+    private static DataSimTileService switchingService;
 
     private ClickState clickState = ClickState.IDLE;
     /**
@@ -118,7 +129,7 @@ public final class DataSimTileService extends TileService {
             continueClick();
             return;
         }
-        if (clickState != ClickState.IDLE) return;
+        if (clickState != ClickState.IDLE || switchingService != null) return;
         clickState = ClickState.WAITING_FOR_BINDER;
         updateTileStatus(getString(R.string.tile_status_switching), Tile.STATE_INACTIVE);
         continueClick();
@@ -207,24 +218,27 @@ public final class DataSimTileService extends TileService {
             return;
         }
         clickState = ClickState.SWITCHING;
+        switchingService = this;
         WORKER.execute(() -> {
             try {
                 TelephonySnapshot snapshot = PrivilegedTelephony.toggle(this);
                 MAIN.post(() -> {
                     clickState = ClickState.IDLE;
-                    updateTile(snapshot);
+                    switchingService.updateTile(snapshot);
+                    switchingService = null;
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Failed to switch the default data SIM", e);
                 MAIN.post(() -> {
                     clickState = ClickState.IDLE;
-                    openSimSettingsIfUnlocked(R.string.tile_status_switch_failed);
+                    switchingService.openSimSettingsIfUnlocked(R.string.tile_status_switch_failed);
+                    switchingService = null;
                 });
             }
         });
     }
 
-    private static boolean isExpectedShizukuAuthorizationFailure(RuntimeException e) {
+    static boolean isExpectedShizukuAuthorizationFailure(RuntimeException e) {
         return e instanceof IllegalStateException || e.getCause() instanceof RemoteException;
     }
 
@@ -237,6 +251,11 @@ public final class DataSimTileService extends TileService {
 
     private void refreshFromShizukuIfAllowed() {
         if (clickState != ClickState.IDLE) return;
+        if (switchingService != null) {
+            // The switch will update the tile when it is done. The tile is not available before binding.
+            if (getQsTile() != null) switchingService = this;
+            return;
+        }
         if (!isShizukuReady()) return;
         try {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return;

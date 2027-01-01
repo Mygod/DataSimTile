@@ -41,6 +41,18 @@ public final class SimSelectorTest {
     }
 
     @Test
+    public void nextAfterCyclesDisabledProfilesBySubId() {
+        SimRecord first = new SimRecord(3, -1, null);
+        SimRecord second = new SimRecord(11, -1, "B");
+        SimRecord third = new SimRecord(12, -1, "C");
+        List<SimRecord> profiles = Arrays.asList(third, first, second);
+        profiles.sort(SimSelector.SIM_ORDER);
+        assertSame(second, SimSelector.nextAfter(profiles, 3));
+        assertSame(third, SimSelector.nextAfter(profiles, 11));
+        assertSame(first, SimSelector.nextAfter(profiles, 12));
+    }
+
+    @Test
     public void nextAfterUnknownCurrentUsesFirstSim() {
         SimRecord first = new SimRecord(14, 0, "A");
         List<SimRecord> sims = SimSelector.sortedActive(Arrays.asList(
