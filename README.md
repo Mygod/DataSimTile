@@ -10,13 +10,13 @@ One quick settings tile to switch the default mobile data SIM. (**Shizuku requir
 This app is useful for:
 
 * Switching mobile data between active SIMs without opening Settings;
-* Switching between eSIM profiles when only one eSIM can be active at a time (Android 12+, or Android 10+ if Shizuku
-  runs as root);
+* Switching between eSIM profiles when only one eSIM can be active at a time (Android 12+, or Android 10+ if Shizuku runs as root);
 * Keeping the tile label on the current data SIM name;
 * Matching the Settings data-SIM picker behavior by enabling mobile data on the selected SIM after switching.
 
-There is no launcher UI. Long-pressing the tile opens the system SIM settings screen. If Shizuku is unavailable or not
-granted, tapping the tile opens the same settings screen.
+There is no launcher UI.
+Long-pressing the tile opens the system SIM settings screen.
+If Shizuku is unavailable or not granted, tapping the tile opens the same settings screen.
 
 ## Getting started
 
@@ -26,34 +26,33 @@ granted, tapping the tile opens the same settings screen.
 4. Grant the Shizuku permission when prompted.
 5. Tap the tile to switch to the next active SIM.
 
-The app cycles through active subscriptions sorted by SIM slot. After switching the default data subscription, it enables
-user mobile data on the selected subscription, following AOSP Settings' `SimDialogActivity` data picker behavior. It does
-not intentionally disable mobile data on the previous SIM.
+The app cycles through active subscriptions sorted by SIM slot.
+After switching the default data subscription, it enables user mobile data on the selected subscription, following AOSP Settings' `SimDialogActivity` data picker behavior.
+It does not intentionally disable mobile data on the previous SIM.
 
-If the only active SIM is an eSIM, the tile cycles through the profiles on the same eSIM chip instead. This disables the
-current profile and enables the next one, so the phone is offline for several seconds and calls and texts to the previous
-number stop arriving. The mobile data setting is left alone. Nothing happens during a phone call, or after an emergency
-call or text while the phone waits for emergency services to get back. VoIP calls are only noticed while their app is
-using audio, so a silent or held one may be dropped.
+If the only active SIM is an eSIM, the tile cycles through the profiles on the same eSIM chip instead.
+This disables the current profile and enables the next one, so the phone is offline for several seconds and calls and texts to the previous number stop arriving.
+The mobile data setting is left alone.
+Nothing happens during a phone call, or after an emergency call or text while the phone waits for emergency services to get back.
+VoIP calls are only noticed while their app is using audio, so a silent or held one may be dropped.
 
 ## Q & A
 
 ### No Shizuku?
 
-The app cannot switch the data SIM by itself. Android keeps the required telephony calls behind privileged permissions,
-so Shizuku is the only supported path.
+The app cannot switch the data SIM by itself.
+Android keeps the required telephony calls behind privileged permissions, so Shizuku is the only supported path.
 
 ### Why does tapping the tile open SIM settings?
 
-The tile briefly waits for Shizuku if its process is still starting. It opens SIM settings when Shizuku is missing,
-permission was denied, Shizuku cannot proxy the privileged Binder call, or the privileged telephony call fails. The tile
-distinguishes Shizuku authorization failures from telephony switching failures in its subtitle.
+The tile briefly waits for Shizuku if its process is still starting.
+It opens SIM settings when Shizuku is missing, permission was denied, Shizuku cannot proxy the privileged Binder call, or the privileged telephony call fails.
+The tile distinguishes Shizuku authorization failures from telephony switching failures in its subtitle.
 
 ### Why is mobile data enabled after switching?
 
-This matches AOSP Settings' default data SIM picker: Settings changes the default data subscription and then enables user
-mobile data for the chosen subscription. Without that second step, switching to a SIM whose per-subscription mobile data
-flag is off can leave mobile data disabled.
+This matches AOSP Settings' default data SIM picker: Settings changes the default data subscription and then enables user mobile data for the chosen subscription.
+Without that second step, switching to a SIM whose per-subscription mobile data flag is off can leave mobile data disabled.
 
 ### Android 6 plz...?
 
@@ -101,5 +100,4 @@ Hidden whitelisted APIs: (same catch as above, however, things in this list are 
 Other:
 
 * (since API 29) The eUICC controller is assumed to be registered with the service manager as `econtroller`.
-* (since API 29) After an eSIM profile switch, the phone process is assumed to make the only active SIM the default data
-  SIM.
+* (since API 29) After an eSIM profile switch, the phone process is assumed to make the only active SIM the default data SIM.
