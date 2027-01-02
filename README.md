@@ -66,7 +66,7 @@ _a.k.a. things that can go wrong if this app doesn't work._
 This is a list of stuff that might impact this app's functionality if unavailable.
 This is only meant to be an index.
 You can read more in the source code.
-API restrictions are updated up to [SHA-256 checksum `9102af02fe6ab68b92464bdff5e5b09f3bd62c65d1130aaf85d3296f17d38074`](https://github.com/Mygod/hiddenapi/commit/2f90e9da30976febeb0630cba48c4da0116c323d).
+API restrictions are updated up to [SHA-256 checksum `019c8d7f8961870a416671965e38ea47f43a2bf53fe46fdb0ba381478a3957e6`](https://github.com/Mygod/hiddenapi/commit/d9f00dfd072f922da370e404ad996efe7dee128f).
 API qualifiers below describe when this app uses each member.
 
 Greylisted/blacklisted APIs or internal constants: (some constants are hardcoded or implicitly used)

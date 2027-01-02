@@ -186,7 +186,7 @@ final class PrivilegedTelephony {
 
     private static void ensureHiddenApisAccessible() {
         if (Build.VERSION.SDK_INT < 28 || hiddenApisExempted) return;
-        if (!HiddenApiBypass.addHiddenApiExemptions("")) {
+        if (!HiddenApiBypass.setHiddenApiExemptions("")) {
             throw new IllegalStateException("hidden API exemptions unavailable");
         }
         hiddenApisExempted = true;
